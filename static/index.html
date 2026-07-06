@@ -1,0 +1,855 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SPR Racecontrol</title>
+<style>
+  :root{
+    --bg:#0b0e13; --panel:#141922; --panel2:#0f131b; --line:#242d3b;
+    --text:#e8edf5; --muted:#8b96a8;
+    --amber:#f5b32b; --green:#3ddc84; --yellow:#ffd23f; --red:#ff4d4d;
+    --blue:#4da3ff; --orange:#ff8c42;
+    --mono:Consolas,"Cascadia Mono",ui-monospace,monospace;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--text);
+    font:14px/1.45 "Segoe UI",system-ui,sans-serif;height:100vh;
+    display:flex;flex-direction:column;overflow:hidden}
+
+  /* ---------- header ---------- */
+  header{background:var(--panel);border-bottom:1px solid var(--line);
+    padding:10px 16px;display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+  header::before{content:"";position:absolute;top:0;left:0;right:0;height:4px;
+    background:repeating-linear-gradient(90deg,#fff 0 8px,#000 8px 16px);
+    opacity:.35}
+  header{position:relative}
+  .brand{font-weight:700;letter-spacing:.06em;font-size:16px}
+  .brand small{display:block;font-weight:400;color:var(--muted);
+    letter-spacing:.14em;font-size:10px;text-transform:uppercase}
+  .brand b{color:var(--amber)}
+  #conn{padding:4px 12px;border-radius:99px;font-size:12px;font-weight:600;
+    border:1px solid var(--line)}
+  #conn.live{color:var(--green);border-color:var(--green)}
+  #conn.sim{color:var(--amber);border-color:var(--amber)}
+  #conn.off{color:var(--red);border-color:var(--red)}
+  .sess{color:var(--muted);font-size:13px}
+  .sess b{color:var(--text)}
+  .times{margin-left:auto;font-family:var(--mono);font-size:14px;
+    display:flex;gap:16px}
+  .times span b{color:var(--amber);font-weight:400}
+  .times .warnrest b{color:var(--red)}
+  .times span{color:var(--muted)}
+
+  /* ---------- statusbar ---------- */
+  #statusbar{display:flex;gap:8px;align-items:center;padding:6px 16px;
+    background:var(--panel2);border-bottom:1px solid var(--line);flex-wrap:wrap}
+  .st{font-size:12px;padding:4px 12px;border-radius:6px;
+    border:1px solid var(--line);color:var(--muted)}
+  .st.ok{color:var(--green);border-color:var(--green);background:#10231a}
+  .st.bad{color:var(--orange);border-color:var(--orange);background:#241a10}
+  .st.act{cursor:pointer;color:var(--text)}
+  .st.act:hover{filter:brightness(1.3)}
+  .st.danger{color:var(--red);border-color:#5a2c2c}
+  #st_admin{cursor:pointer}
+
+  /* ---------- layout ----------
+     Race Control und Event-Log stehen NEBENEINANDER:
+     breit  (>1440px): Grid | Race Control | Log   (3 Spalten)
+     mittel (>900px):  Grid oben, darunter Race Control | Log nebeneinander
+     schmal (<=900px): alles untereinander (Handy)                          */
+  main{flex:1;display:grid;gap:10px;padding:10px;min-height:0;
+    grid-template-columns:minmax(0,1.1fr) 370px minmax(340px,450px);
+    grid-template-areas:"grid rc log"}
+  #p_grid{grid-area:grid}
+  #p_rc{grid-area:rc;overflow-y:auto}
+  #p_tabs{grid-area:log}
+  .panel{background:var(--panel);border:1px solid var(--line);
+    border-radius:8px;display:flex;flex-direction:column;min-height:0}
+  .panel h2{font-size:11px;letter-spacing:.14em;text-transform:uppercase;
+    color:var(--muted);padding:10px 14px;border-bottom:1px solid var(--line)}
+  @media (max-width:1440px){
+    main{grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+      grid-template-rows:minmax(240px,44%) minmax(0,1fr);
+      grid-template-areas:"grid grid" "rc log"}
+  }
+  @media (max-width:900px){
+    body{overflow:auto;height:auto;min-height:100vh}
+    main{grid-template-columns:1fr;grid-template-rows:none;
+      grid-template-areas:"grid" "rc" "log"}
+    #p_grid{max-height:60vh}
+    #p_tabs{min-height:480px}
+  }
+
+  /* ---------- grid table ---------- */
+  #gridwrap{flex:1;overflow:auto}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th{position:sticky;top:0;background:var(--panel2);color:var(--muted);
+    font-size:10px;text-transform:uppercase;letter-spacing:.1em;
+    text-align:left;padding:7px 10px;border-bottom:1px solid var(--line)}
+  td{padding:6px 10px;border-bottom:1px solid #1a212d;white-space:nowrap}
+  tbody tr{cursor:pointer}
+  tbody tr:hover{background:#1a2130}
+  tbody tr.sel{background:#232f45;box-shadow:inset 3px 0 0 var(--amber)}
+  .pos{font-family:var(--mono);color:var(--amber);width:34px}
+  .num{font-family:var(--mono);font-weight:700}
+  .lt{font-family:var(--mono)}
+  .inc{font-family:var(--mono);text-align:right}
+  .inc.hot{color:var(--red);font-weight:700}
+  .pit{color:var(--blue);font-size:11px;font-weight:700}
+  tbody tr.out{opacity:.45}
+  .outb{color:var(--muted);font-size:10px;font-weight:700;
+    border:1px solid var(--line);border-radius:4px;padding:1px 6px;
+    letter-spacing:.08em}
+  .cflag{display:inline-block;width:9px;height:9px;border-radius:2px;
+    margin-right:3px;vertical-align:middle}
+  .cf-black{background:#000;border:1px solid #666}
+  .cf-repair{background:var(--orange)}
+  .cf-disqualify{background:var(--red)}
+  .cf-blue{background:var(--blue)}
+
+  /* ---------- control panel ---------- */
+  #selinfo{padding:10px 14px;border-bottom:1px solid var(--line);
+    font-size:13px;color:var(--muted)}
+  #selinfo b{color:var(--amber);font-size:15px}
+  .btns{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:12px 14px}
+  button{background:#1c2534;border:1px solid var(--line);color:var(--text);
+    border-radius:6px;padding:9px 10px;font:600 13px "Segoe UI",sans-serif;
+    cursor:pointer;transition:filter .1s}
+  button:hover{filter:brightness(1.25)}
+  button:disabled{opacity:.35;cursor:not-allowed}
+  button:focus-visible{outline:2px solid var(--amber)}
+  .b-warn{border-color:var(--orange);color:var(--orange)}
+  .b-danger{border-color:var(--red);color:var(--red)}
+  .b-ok{border-color:var(--green);color:var(--green)}
+  .b-fcy{background:#2a230c;border-color:var(--yellow);
+    color:var(--yellow);font-size:14px;padding:12px}
+  .b-fcyend{background:#0e2117;border-color:var(--green);
+    color:var(--green);font-size:13px;padding:12px}
+  .sgq{flex:0 0 auto;padding:8px 12px;font-family:var(--mono)}
+  .msgcard{border:1px solid var(--line);border-radius:6px;
+    background:var(--panel2);padding:8px 12px;margin:4px 0;font-size:12.5px}
+  .msgcard .head{display:flex;gap:10px;align-items:baseline}
+  .msgcard .head b{color:var(--amber)}
+  .msgcard .txt{margin:4px 0;color:var(--text)}
+  .msgcard .meta{font-family:var(--mono);font-size:11px;color:var(--muted)}
+  .msgcard .ack{margin-left:auto;font-size:11px;font-weight:700;
+    padding:3px 10px;border-radius:99px;cursor:default}
+  .msgcard .ack.offen{color:var(--orange);border:1px solid var(--orange);
+    cursor:pointer}
+  .msgcard .ack.offen:hover{filter:brightness(1.3)}
+  .msgcard .ack.ok{color:var(--green);border:1px solid var(--green)}
+  .row{display:flex;gap:8px;padding:0 14px 12px;flex-wrap:wrap}
+  .row input[type=number]{min-width:60px}
+  input[type=text],input[type=number],select{background:var(--panel2);
+    border:1px solid var(--line);color:var(--text);border-radius:6px;
+    padding:8px;font-size:13px;flex:1;min-width:0}
+  input:focus{outline:1px solid var(--amber)}
+  label.small{font-size:11px;color:var(--muted);padding:0 14px}
+
+  /* ---------- event log ---------- */
+  #log{flex:1;overflow:auto;padding:6px 8px}
+  .ev{border-left:3px solid var(--line);padding:5px 10px;margin:2px 0;
+    border-radius:0 5px 5px 0;background:var(--panel2);cursor:pointer;
+    font-size:12.5px}
+  .ev:hover{background:#1b2433}
+  .ev .t{font-family:var(--mono);color:var(--muted);font-size:11px;
+    margin-right:8px}
+  .ev.flag{border-color:var(--yellow)}
+  .ev.alert{border-color:var(--red);background:#1d1216}
+  .ev.incident{border-color:var(--orange)}
+  .ev.car_flag{border-color:var(--blue)}
+  .ev.command{border-color:var(--amber)}
+  .ev.system{border-color:var(--muted);color:var(--muted)}
+  .ev.offtrack{border-color:var(--red)}
+  .ev.stopped{border-color:var(--yellow);background:#1d1a10}
+  .laphead{font-family:var(--mono);font-weight:700;color:var(--amber);
+    font-size:13px;padding:8px 10px 3px;border-bottom:1px solid var(--line);
+    margin-top:4px}
+  #logfilter{display:flex;gap:6px;padding:8px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+  .chip{font-size:11px;padding:3px 10px;border-radius:99px;
+    border:1px solid var(--line);color:var(--muted);cursor:pointer}
+  .chip.on{color:var(--text);border-color:var(--amber)}
+  /* ---------- tabs & fahrer-akte ---------- */
+  .tabs{display:flex;border-bottom:1px solid var(--line)}
+  .tab{flex:1;padding:9px 12px;font-size:11px;letter-spacing:.12em;
+    text-transform:uppercase;color:var(--muted);cursor:pointer;text-align:center;
+    border-bottom:2px solid transparent}
+  .tab.on{color:var(--amber);border-bottom-color:var(--amber)}
+  #dsummary{display:flex;gap:14px;padding:10px 14px;
+    border-bottom:1px solid var(--line);font-size:12px;color:var(--muted)}
+  #dsummary b{display:block;font-family:var(--mono);font-size:17px;
+    color:var(--text)}
+  #dsummary .hotv b{color:var(--red)}
+  .ev .lapchip{display:inline-block;font-family:var(--mono);font-size:11px;
+    background:#1c2534;border:1px solid var(--line);border-radius:4px;
+    padding:0 6px;margin-right:8px;color:var(--amber)}
+
+  /* ---------- strafen ---------- */
+  .pen{border:1px solid var(--line);border-radius:6px;background:var(--panel2);
+    padding:8px 12px;margin:4px 0;font-size:12.5px}
+  .pen .head{display:flex;gap:10px;align-items:baseline;margin-bottom:5px}
+  .pen .head b{color:var(--amber)}
+  .pen .badge{margin-left:auto;font-size:11px;font-weight:700;
+    padding:2px 10px;border-radius:99px}
+  .pen .badge.offen{color:var(--red);border:1px solid var(--red)}
+  .pen .badge.erledigt{color:var(--green);border:1px solid var(--green)}
+  .pen .badge.geloescht{color:var(--muted);border:1px solid var(--line)}
+  .pen .when{display:flex;gap:8px;flex-wrap:wrap}
+  .pen .when span{font-family:var(--mono);font-size:11.5px;color:var(--muted);
+    background:#1c2534;border:1px solid var(--line);border-radius:5px;
+    padding:3px 9px;cursor:pointer}
+  .pen .when span:hover{color:var(--text);border-color:var(--amber)}
+  #toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);
+    background:var(--panel);border:1px solid var(--amber);border-radius:8px;
+    padding:10px 18px;font-size:13px;opacity:0;pointer-events:none;
+    transition:opacity .2s}
+  #toast.show{opacity:1}
+  @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand"><b>SNAIL PACE RACING</b> Racecontrol
+    <small>Race Director Console</small></div>
+  <span id="conn" class="off">offline</span>
+  <span class="sess" id="sessinfo">–</span>
+  <span class="times" id="times"></span>
+</header>
+
+<div id="statusbar">
+  <span class="st" id="st_admin" onclick="toggleAdmin()"
+        title="Anklicken zum Umschalten">Admin: unbestätigt</span>
+  <span class="st" id="st_focus">Sim-Fokus: –</span>
+  <span style="margin-left:auto"></span>
+  <span class="st act" onclick="toggleInfo(true)">&#10067; Info</span>
+  <span class="st act" onclick="saveReport()">&#128196; Race-Report (PDF)</span>
+  <span class="st act danger" onclick="quitTool()">&#10005; Beenden</span>
+</div>
+
+<main>
+  <!-- Live Grid -->
+  <section class="panel" id="p_grid">
+    <h2>Live-Grid <span id="dcount" style="float:right"></span></h2>
+    <div id="gridwrap">
+      <table>
+        <thead><tr>
+          <th>P</th><th>#</th><th>Fahrer</th><th>Rd.</th><th>Letzte</th>
+          <th>Beste</th><th>Flags</th><th>Pit</th>
+          <th style="text-align:right">Inc</th>
+        </tr></thead>
+        <tbody id="grid"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- Race Control (nebeneinander mit dem Log) -->
+  <section class="panel" id="p_rc">
+      <h2>Race Control</h2>
+      <div id="selinfo">Kein Fahrer ausgewählt – im Grid anklicken</div>
+      <label class="small">Grund – wird bei jeder Strafe automatisch als Nachricht mitgeschickt und in Strafen-Tab &amp; Report gespeichert</label>
+      <div class="row" style="padding-bottom:6px">
+        <select id="pgrund" style="flex:1">
+          <option value="">Grund wählen (optional)…</option>
+        </select>
+      </div>
+      <div class="btns">
+        <button class="b-fcy" style="grid-column:1" onclick="cmd('yellow')">&#9888; FULL COURSE YELLOW</button>
+        <button class="b-fcyend" onclick="cmd('yellow_end')">&#127937; FCY beenden (Pace Car rein)</button>
+        <button class="b-warn" id="b_dt" onclick="cmd('black_dt')" disabled>Drive-Through</button>
+        <button class="b-warn" id="b_sg" onclick="stopgo()" disabled>Stop &amp; Go (Sek.)</button>
+        <button class="b-danger" id="b_dq" onclick="confirmCmd('dq','DQ')" disabled>Disqualifikation</button>
+        <button class="b-danger" id="b_rm" onclick="confirmCmd('remove','Remove')" disabled>Aus Session entfernen</button>
+        <button id="b_eol" onclick="cmd('eol')" disabled>End of Line</button>
+        <button id="b_wb" onclick="cmd('waveby')" disabled>Wave-by</button>
+        <button class="b-ok" id="b_cl" onclick="cmd('clear')" disabled>Strafe löschen</button>
+        <button class="b-ok" onclick="cmd('clear_all')">Alle Strafen löschen</button>
+      </div>
+      <label class="small">Stop &amp; Go Sekunden – wird 1:1 als Serverbefehl gesendet (Tool misst die Standzeit an der Box mit)</label>
+      <div class="row" style="padding-bottom:6px">
+        <input type="number" id="sgtime" value="30" min="1" style="max-width:80px">
+        <button class="sgq" onclick="sgQuick(10)">10s</button>
+        <button class="sgq" onclick="sgQuick(20)">20s</button>
+        <button class="sgq" onclick="sgQuick(30)">30s</button>
+        <button class="sgq" onclick="sgQuick(45)">45s</button>
+        <button class="sgq" onclick="sgQuick(60)">60s</button>
+        
+      </div>
+      <label class="small" id="zoneinfo">Zeitstrafe (Fahrer hält im Bereich, Tool misst automatisch)</label>
+      <div class="row" style="padding-bottom:6px">
+        <input type="number" id="tptime" value="10" min="1" max="180" style="max-width:80px">
+        <button class="b-warn" id="b_tp" onclick="timedPenalty()" disabled>Zeitstrafe (absitzen)</button>
+        <button onclick="zoneSet()" id="b_zone" disabled
+          title="Ausgewähltes Auto an die Absitz-Stelle stellen, dann klicken">Zone hier setzen</button>
+        <button onclick="zoneClear()" id="b_zoneclear" style="display:none"
+          title="Gespeicherte Zone dieser Strecke löschen – dann zählt wieder die Boxengasse">Zone löschen</button>
+        <button onclick="zonePhoto()" id="b_zonephoto" disabled
+          title="Kamera in Vogelperspektive auf das ausgewählte Auto am Strafpunkt schalten und Beweisfoto speichern">📷 Foto</button>
+      </div>
+      <div class="row">
+        <input type="text" id="msg" placeholder="Nachricht an Fahrer…"
+               onkeydown="if(event.key==='Enter')sendMsg()">
+        <button onclick="sendMsg()" id="b_msg">An Auswahl</button>
+        <button onclick="sendMsgAll()">An alle</button>
+      </div>
+    </section>
+
+    <section class="panel" id="p_tabs">
+      <div class="tabs">
+        <div class="tab on" id="tab_log" onclick="setTab('log')">Event-Log</div>
+        <div class="tab" id="tab_lap" onclick="setTab('lap')">Runden</div>
+        <div class="tab" id="tab_pen" onclick="setTab('pen')">Strafen</div>
+        <div class="tab" id="tab_msg" onclick="setTab('msg')">Nachrichten</div>
+        <div class="tab" id="tab_drv" onclick="setTab('drv')">Fahrer-Akte</div>
+      </div>
+      <div id="view_log" style="display:flex;flex-direction:column;flex:1;min-height:0">
+        <div id="logfilter"></div>
+        <div id="log"></div>
+      </div>
+      <div id="view_lap" style="display:none;flex-direction:column;flex:1;min-height:0">
+        <div id="laplog" style="flex:1;overflow:auto;padding:6px 8px"></div>
+      </div>
+      <div id="view_pen" style="display:none;flex-direction:column;flex:1;min-height:0">
+        <div id="penlist" style="flex:1;overflow:auto;padding:6px 8px"></div>
+      </div>
+      <div id="view_msg" style="display:none;flex-direction:column;flex:1;min-height:0">
+        <div class="row" style="padding:10px 14px 0">
+          <select id="catgrund" onchange="catInsert(this)">
+            <option value="">+ Grund…</option>
+          </select>
+          <select id="catzeit" onchange="catInsert(this)">
+            <option value="">+ Zeit…</option>
+          </select>
+        </div>
+        <div class="row" style="padding:8px 14px 4px">
+          <input type="text" id="msg2" placeholder="Nachricht an Fahrer…"
+                 onkeydown="if(event.key==='Enter')sendMsg2()">
+          <button onclick="sendMsg2()">An Auswahl</button>
+          <button onclick="sendMsg2All()">An alle</button>
+        </div>
+        <div id="msglist" style="flex:1;overflow:auto;padding:6px 8px"></div>
+      </div>
+      <div id="view_drv" style="display:none;flex-direction:column;flex:1;min-height:0">
+        <div id="dsummary"></div>
+        <div id="dlog" class="dlog" style="flex:1;overflow:auto;padding:6px 8px"></div>
+      </div>
+    </section>
+</main>
+
+<div id="infowrap" style="display:none;position:fixed;inset:0;background:rgba(5,7,10,.82);z-index:50" onclick="toggleInfo(false)">
+  <div onclick="event.stopPropagation()" style="max-width:680px;max-height:86vh;overflow:auto;margin:5vh auto;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:22px 26px;font-size:14px;line-height:1.6">
+    <div style="display:flex;align-items:baseline;margin-bottom:10px">
+      <h1 style="font-size:17px;color:var(--amber)">So benutzt du SPR Racecontrol</h1>
+      <button style="margin-left:auto" onclick="toggleInfo(false)">Schließen</button>
+    </div>
+
+    <p><b style="color:var(--amber)">1 · Starten.</b> start.bat doppelklicken, mit Discord anmelden — fertig. Das Tool verbindet sich von selbst, sobald du in einer iRacing-Session bist. Du musst Session-Admin sein.</p>
+
+    <p><b style="color:var(--amber)">2 · Fahrer auswählen.</b> Im Grid links auf einen Fahrer klicken. Rechts schalten alle Buttons frei und die Fahrer-Akte zeigt alles, was er bisher gemacht hat (Incidents, Flaggen, Stopps — je mit Runde).</p>
+
+    <p><b style="color:var(--amber)">3 · Strafe geben.</b> Drive-Through, Stop&amp;Go (Sekunden 1:1 wie Serverbefehl — Schnellwahl 10/20/30/45/60), DQ oder Remove. Im Tab <b>Strafen</b> siehst du jede Strafe: 🔴 offen → ✅ erledigt, sobald der Fahrer sie bedient hat.</p>
+
+    <p><b style="color:var(--amber)">4 · Kleine Strafe (5–25s) = Zeitstrafe.</b> Sekunden eingeben → „Zeitstrafe (absitzen)". Der Fahrer bekommt automatisch die Nachricht, hält im Bereich an, und der Balken im Strafen-Tab zählt von allein hoch bis ✅. <u>Bereich einmal pro Strecke festlegen:</u> ein Auto an die Stelle stellen, es im Grid anklicken, „Zone hier setzen" — wird dauerhaft gespeichert (±50 m). Ohne Zone zählt die Boxengasse.</p>
+
+    <p><b style="color:var(--amber)">5 · Full Course Yellow.</b> Gelber Button = Gelbphase + Pace Car raus. Grüner Button = FCY beenden.</p>
+
+    <p><b style="color:var(--amber)">6 · Verwarnung / Nachricht.</b> Tab <b>Nachrichten</b>: Grund und Zeit per Dropdown wählen (landet im Textfeld), senden. Antwortet der Fahrer im Sim-Chat, auf „bestätigt" klicken — so geht keine Verwarnung verloren.</p>
+
+    <p><b style="color:var(--amber)">7 · Situation prüfen.</b> Jeden Eintrag anklicken (Log, Strafe, Nachricht) → das Replay in der Sim springt automatisch 8 Sekunden VOR die Szene.</p>
+
+    <p><b style="color:var(--amber)">8 · Report.</b> Button „Race-Report (PDF)" oben — landet im logs/-Ordner. Speichert auch von selbst bei Zielflagge, Sessionwechsel und beim Beenden.</p>
+
+    <p><b style="color:var(--amber)">9 · Beenden.</b> Immer über den Beenden-Button oben rechts — der fragt, ob vorher gespeichert werden soll.</p>
+
+    <p style="color:var(--muted);margin-top:10px">Gut zu wissen: Das Tool holt iRacing vor jedem Befehl selbst ins Vordergrund-Fenster. Klappt das nicht, wird nichts gesendet und du bekommst eine Meldung — es geht also nichts versehentlich raus.</p>
+
+    <p style="color:var(--muted)"><b style="color:var(--amber)">Zuschauer/Spectator ohne Admin:</b> Incidents, Abflüge und Flaggen werden trotzdem live erkannt — Admin braucht es nur zum Strafen-Senden. Damit iRacing die Daten <u>aller</u> Autos liefert, in iRacing unter <b>Options → Graphics</b> die Einstellung <b>„Max Cars" auf 63</b> stellen (sonst kommen nur die Autos in Kameranähe rein) und auf der iRacing-Kontoseite die Verbindung auf DSL/Kabel/1&nbsp;Mbit+ setzen. Die Incident-Zähler starten bei jedem Sessionwechsel (Practice → Quali → Rennen) automatisch neu bei 0.</p>
+  </div>
+</div>
+<div id="loginwrap" style="display:none;position:fixed;inset:0;background:rgba(5,7,10,.94);z-index:60">
+  <div style="max-width:420px;margin:20vh auto;background:var(--panel);border:1px solid var(--amber);border-radius:10px;padding:26px;text-align:center">
+    <div style="font-size:17px;font-weight:700;color:var(--amber);margin-bottom:6px">SNAIL PACE RACING Racecontrol</div>
+    <div style="color:var(--muted);margin-bottom:16px">Anmeldung mit deinem SPR-Discord erforderlich</div>
+    <button id="loginbtn" style="padding:12px 22px;font-size:14px" onclick="doLogin()">Mit Discord anmelden</button>
+    <div id="loginhint" style="color:var(--muted);font-size:12px;margin-top:12px"></div>
+  </div>
+</div>
+<div id="toast"></div>
+
+<script>
+let S = {drivers:[],events:[],session:{}};
+let selected = null;          // {number,name,car_idx}
+const FILTERS = {flag:true,car_flag:true,incident:true,offtrack:true,
+                 stopped:true,command:true,pit:false,system:false,onlysel:false};
+const FLABEL = {flag:"Flaggen",car_flag:"Auto-Flaggen",incident:"Incidents",
+                offtrack:"Abflüge",stopped:"Steht (Gelb lokal)",
+                command:"Befehle",pit:"Boxenstopps",
+                system:"System",onlysel:"nur Auswahl"};
+let TAB = "log";
+
+/* ---------- websocket ---------- */
+function connectWS(){
+  const ws = new WebSocket(`ws://${location.host}/ws`);
+  ws.onmessage = e => {
+    const d = JSON.parse(e.data);
+    if (d.ping) return;
+    S = d; render();
+  };
+  ws.onclose = () => setTimeout(connectWS, 2000);
+}
+connectWS();
+
+/* ---------- helpers ---------- */
+const $ = id => document.getElementById(id);
+function fmtLap(t){
+  if (!t || t <= 0) return "–";
+  const m = Math.floor(t/60), s = (t%60).toFixed(3).padStart(6,"0");
+  return `${m}:${s}`;
+}
+function fmtClock(t){
+  t = Math.max(0, Math.floor(t||0));
+  const h=Math.floor(t/3600),m=Math.floor(t%3600/60),s=t%60;
+  return [h,m,s].map(x=>String(x).padStart(2,"0")).join(":");
+}
+function toast(msg, err){
+  const el = $("toast");
+  el.textContent = msg;
+  el.style.borderColor = err ? "var(--red)" : "var(--amber)";
+  el.classList.add("show");
+  clearTimeout(el._t);
+  el._t = setTimeout(()=>el.classList.remove("show"), 2600);
+}
+
+/* ---------- render ---------- */
+function render(){
+  const c = $("conn");
+  c.textContent = S.mode==="live" ? "LIVE" : S.mode==="sim" ? "SIMULATION" : "offline";
+  c.className = S.mode==="live" ? "live" : S.mode==="sim" ? "sim" : "off";
+  $("sessinfo").innerHTML = S.session.track
+    ? `<b>${esc(S.session.track)}</b> · ${esc(S.session.session_type||"")}` : "–";
+
+  // Zeiten: verstrichen / Rest / Runden
+  const rem = S.session.time_remain;
+  const lapNow = S.session.leader_lap, lapTot = S.session.laps_total;
+  let times = `<span>&#9201; <b>${fmtClock(S.session.session_time)}</b></span>`;
+  if (rem !== null && rem !== undefined)
+    times += `<span class="${rem<300?"warnrest":""}">Rest <b>${fmtClock(rem)}</b></span>`;
+  if (lapNow)
+    times += `<span>Rd <b>${lapNow}${lapTot?"/"+lapTot:""}</b></span>`;
+  $("times").innerHTML = times;
+
+  // Statusleiste
+  const st = S.status || {};
+  const a = $("st_admin");
+  a.className = "st " + (st.admin ? "ok" : "bad");
+  a.textContent = st.admin
+    ? "Session-Admin bestätigt – Befehle möglich"
+    : "Admin unbestätigt – anklicken, wenn du Session-Admin bist";
+  const f = $("st_focus");
+  if (st.sim_focus === true){
+    f.className = "st ok"; f.textContent = "iRacing im Fokus – Befehle kommen an";
+  } else if (st.sim_focus === false){
+    f.className = "st bad";
+    f.textContent = "iRacing NICHT im Fokus – Sim-Fenster vor dem Senden nach vorn";
+  } else {
+    f.className = "st"; f.textContent = "Sim-Fokus: –";
+  }
+
+  const nLeft = S.drivers.filter(d=>d.left).length;
+  $("dcount").textContent = S.drivers.length
+    ? (S.drivers.length - nLeft) + " Fahrer" + (nLeft ? ` · ${nLeft} raus` : "")
+    : "";
+
+  const zoneBroken = S.zone && (S.zone.center < 0 || S.zone.center > 100);
+  const zoneDesc = S.zone && ("back" in S.zone)
+    ? `Markierung bei ${S.zone.center}%, ${S.zone.back_m!=null ? S.zone.back_m+" m" : S.zone.back+"%"} dahinter (≈2 Autolängen, ganze Streckenbreite)`
+    : S.zone ? `bei ${S.zone.center}% der Runde, ${S.zone.width_m ? "±"+S.zone.width_m+" m" : "±"+S.zone.width+"%"}` : "";
+  $("zoneinfo").innerHTML = S.zone
+    ? (zoneBroken
+       ? `Zeitstrafe absitzen – <span style="color:var(--red)">gespeicherte Zone ist ungültig (${S.zone.center}%) – bitte löschen und neu setzen</span>`
+       : `Zeitstrafe absitzen – Zone gespeichert: <span style="color:var(--green)">${zoneDesc}</span>`)
+    : `Zeitstrafe absitzen – <span style="color:var(--orange)">keine Zone für diese Strecke gesetzt, Boxengasse zählt</span>`;
+  $("b_zoneclear").style.display = S.zone ? "" : "none";
+
+  // Auswahl aufheben, wenn der Fahrer nicht mehr in der Session ist
+  if (selected && S.drivers.length &&
+      !S.drivers.some(d=>d.number===selected.number)){
+    selected = null;
+    $("selinfo").textContent = "Kein Fahrer ausgewählt – im Grid anklicken";
+    ["b_dt","b_sg","b_dq","b_rm","b_eol","b_wb","b_cl","b_msg","b_tp","b_zone","b_zonephoto"]
+      .forEach(id=>$(id).disabled=true);
+    setTab("log");
+  }
+
+  // Grid
+  const rows = S.drivers.map(d=>{
+    const flags = (d.flags||[])
+      .filter(f=>["black","repair","disqualify","blue"].includes(f))
+      .map(f=>`<span class="cflag cf-${f}" title="${f}"></span>`).join("");
+    const sel = selected && selected.number===d.number ? " sel" : "";
+    const out = d.left ? " out" : "";
+    return `<tr class="${(sel+out).trim()}" onclick='selectDriver(${JSON.stringify(d.number)},${JSON.stringify(d.name)})'>
+      <td class="pos">${d.position??"–"}</td>
+      <td class="num">${esc(d.number)}</td>
+      <td>${esc(d.name)}</td>
+      <td class="lt">${d.lap==null?"–":d.lap}</td>
+      <td class="lt">${fmtLap(d.last_lap)}</td>
+      <td class="lt">${fmtLap(d.best_lap)}</td>
+      <td>${flags}</td>
+      <td>${d.left?'<span class="outb">OUT</span>':(d.on_pit?'<span class="pit">PIT</span>':"")}</td>
+      <td class="inc ${d.incidents>=12?"hot":""}">${d.incidents==null?"–":d.incidents+"x"}</td>
+    </tr>`;
+  }).join("");
+  $("grid").innerHTML = rows;
+
+  // Filter-Chips (einmalig)
+  if (!$("logfilter").children.length){
+    $("logfilter").innerHTML = Object.keys(FLABEL).map(k=>
+      `<span class="chip ${FILTERS[k]?"on":""}" data-k="${k}"
+        onclick="toggleFilter('${k}',this)">${FLABEL[k]}</span>`).join("");
+  }
+
+  // Log: neuester Eintrag ganz oben
+  $("log").innerHTML = [...S.events].reverse()
+    .filter(e=>FILTERS[e.type]!==false)
+    .filter(e=>!FILTERS.onlysel || !selected || e.car===selected.number)
+    .map(e=>`<div class="ev ${e.type}${e.level==="alert"?" alert":""}"
+        onclick="jump(${e.session_num},${e.session_time},${carArg(e.car)})"
+        title="Klick: Replay zu diesem Zeitpunkt">
+      <span class="t">${e.wall_clock} · t=${fmtClock(e.session_time)}${e.lap!=null?" · Rd "+e.lap:""}</span>
+      ${linkPhotos(esc(e.text))}</div>`).join("");
+
+  renderDossier();
+  renderPenalties();
+  renderMessages();
+  renderLaps();
+}
+
+/* ---------- Runden-Ansicht: R1, R2, ... ---------- */
+const LAP_TYPES = ["incident","offtrack","stopped","car_flag","flag"];
+function renderLaps(){
+  const evs = S.events.filter(e=>LAP_TYPES.includes(e.type));
+  if (!evs.length){
+    $("laplog").innerHTML =
+      '<div class="ev system">Hier erscheinen Incidents, Abflüge und Flaggen gruppiert pro Runde – live, in jeder Session, ohne Admin.</div>';
+    return;
+  }
+  const groups = new Map();
+  for (const e of evs){
+    const key = e.lap!=null ? e.lap : -1;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(e);
+  }
+  const keys = [...groups.keys()].sort((a,b)=>b-a);
+  $("laplog").innerHTML = keys.map(k=>{
+    const head = k>=0 ? `R${k}` : "Ohne Rundenangabe";
+    const rows = groups.get(k).map(e=>
+      `<div class="ev ${e.type}${e.level==="alert"?" alert":""}"
+         onclick="jump(${e.session_num},${e.session_time},${carArg(e.car)})"
+         title="Klick: Replay 8s vor dieses Ereignis">
+        <span class="t">${e.wall_clock} · t=${fmtClock(e.session_time)}</span>
+        ${esc(e.text)}</div>`).join("");
+    return `<div class="laphead">${head}</div>${rows}`;
+  }).join("");
+}
+
+function renderMessages(){
+  const msgs = S.messages || [];
+  const open = msgs.filter(m=>m.status==="offen").length;
+  $("tab_msg").textContent = "Nachrichten" + (open ? ` (${open} offen)` : "");
+  if (!msgs.length){
+    $("msglist").innerHTML =
+      '<div class="ev system">Noch keine Nachrichten an Fahrer gesendet. '+
+      'Nachrichten an einzelne Fahrer bekommen hier einen Bestätigt-Status.</div>';
+    return;
+  }
+  $("msglist").innerHTML = [...msgs].reverse().map(m=>{
+    const ack = m.status==="offen"
+      ? `<span class="ack offen" onclick="confirmMsg(${m.id})"
+           title="Anklicken, sobald der Fahrer im Sim-Chat geantwortet hat">&#9203; wartet – als bestätigt markieren</span>`
+      : `<span class="ack ok">&#9989; bestätigt ${m.ack_clock||""}</span>`;
+    return `<div class="msgcard">
+      <div class="head"><b>#${esc(m.car)}</b> ${esc(m.name||"")} ${ack}</div>
+      <div class="txt">&#8222;${esc(m.text)}&#8220;</div>
+      <div class="meta" style="cursor:pointer" onclick="jump(${m.sent_num},${m.sent_time},${carArg(m.car)})"
+        title="Replay: Zeitpunkt der Nachricht">Gesendet: Rd ${m.sent_lap??"?"} · ${m.sent_clock} · t=${fmtClock(m.sent_time)} &#9654;</div>
+    </div>`;
+  }).join("");
+}
+
+async function confirmMsg(id){
+  const res = await post("/api/msg_confirm",{id});
+  if(!res.ok) toast("Fehler: " + (res.error||"?"), true);
+}
+
+function sendMsg2(){
+  const t = $("msg2").value.trim(); if(!t) return;
+  cmd("msg_car", {text:t}); $("msg2").value="";
+}
+function sendMsg2All(){
+  const t = $("msg2").value.trim(); if(!t) return;
+  cmd("msg_all", {text:t}); $("msg2").value="";
+}
+function sgQuick(sec){
+  $("sgtime").value = sec;
+  stopgo();
+}
+
+/* ---------- Nachrichten-Katalog ---------- */
+const CAT_GRUND = ["Causing a collision","Unsafe Rejoin","Ingame Chat",
+  "Missachtung blauer Flagge","Startprozedere","Bremse nicht gehalten",
+  "Unsportliches Verhalten","Gefährliches Fahren",
+  "Forcing another Car off Track","Aggressives Fahren"];
+const CAT_ZEIT = ["5 Sekunden","10 Sekunden","15 Sekunden","20 Sekunden","25 Sekunden"];
+function initCatalog(){
+  CAT_GRUND.forEach(t=>$("catgrund").insertAdjacentHTML("beforeend",
+    `<option>${t}</option>`));
+  CAT_GRUND.forEach(t=>$("pgrund").insertAdjacentHTML("beforeend",
+    `<option>${t}</option>`));
+  CAT_ZEIT.forEach(t=>$("catzeit").insertAdjacentHTML("beforeend",
+    `<option>${t}</option>`));
+}
+initCatalog();
+function catInsert(sel){
+  if(!sel.value) return;
+  const f = $("msg2");
+  f.value = (f.value ? f.value.trim() + " " : "") + sel.value;
+  sel.selectedIndex = 0;
+  f.focus();
+}
+
+/* ---------- Zeitstrafe & Zone ---------- */
+async function timedPenalty(){
+  if (document.activeElement) document.activeElement.blur();
+  if (!selected){ toast("Kein Fahrer ausgewählt", true); return; }
+  if (cmdBusy){ toast("Bitte warten – Befehl läuft noch", true); return; }
+  cmdBusy = true;
+  try{
+    const res = await post("/api/timed_penalty",
+      {car:selected.number, seconds:$("tptime").value||"10",
+       reason: $("pgrund") ? $("pgrund").value : ""});
+    if (res.ok){
+      toast("Zeitstrafe gesendet: " + res.sent);
+      if ($("pgrund")) $("pgrund").selectedIndex = 0;
+    } else toast("Fehler: " + (res.error||"?"), true);
+  } finally { setTimeout(()=>{ cmdBusy=false; }, 1500); }
+}
+async function zoneSet(){
+  if (!selected){ toast("Erst das Auto an der Absitz-Stelle auswählen", true); return; }
+  const res = await post("/api/zone_set", {car:selected.number});
+  res.ok ? toast(`Zone gesetzt: Markierung ${res.zone.center}%, ${res.zone.back_m??res.zone.back} dahinter`)
+         : toast("Fehler: " + (res.error||"?"), true);
+}
+
+async function zoneClear(){
+  if (!confirm("Gespeicherte Strafzone dieser Strecke löschen?")) return;
+  const res = await post("/api/zone_clear", {});
+  res.ok ? toast("Zone gelöscht – Boxengasse zählt wieder")
+         : toast("Fehler: " + (res.error||"?"), true);
+}
+
+async function zonePhoto(){
+  if (!selected){ toast("Erst das Auto am Strafpunkt auswählen", true); return; }
+  toast("Kamera schaltet um, Foto folgt…");
+  const res = await post("/api/zone_photo", {car:selected.number});
+  res.ok ? toast("Foto gespeichert – Link im Event-Log (System-Filter)")
+         : toast("Fehler: " + (res.error||"?"), true);
+}
+
+/* ---------- Info & Login ---------- */
+function toggleInfo(on){ $("infowrap").style.display = on ? "block" : "none"; }
+let LOGIN_URL = null;
+async function checkAuth(){
+  try{
+    const r = await fetch("/api/auth_status"); const a = await r.json();
+    LOGIN_URL = a.login_url;
+    $("loginwrap").style.display = (a.required && !a.ok) ? "block" : "none";
+    if (a.required && !a.ok) setTimeout(checkAuth, 3000);
+  }catch(e){ setTimeout(checkAuth, 3000); }
+}
+function doLogin(){
+  if (LOGIN_URL) location.href = LOGIN_URL;  // gleicher Tab, kein zweites Fenster
+}
+checkAuth();
+
+function renderPenalties(){
+  const pens = S.penalties || [];
+  const open = pens.filter(p=>p.status==="offen").length;
+  $("tab_pen").textContent = "Strafen" + (open ? ` (${open} offen)` : "");
+  if (!pens.length){
+    $("penlist").innerHTML =
+      '<div class="ev system">Noch keine Strafen vergeben.</div>';
+    return;
+  }
+  $("penlist").innerHTML = [...pens].reverse().map(p=>{
+    const cls = p.status==="offen"?"offen":p.status==="erledigt"?"erledigt":"geloescht";
+    const badge = p.status==="offen"?"&#128308; offen"
+                 :p.status==="erledigt"?"&#9989; erledigt":"gelöscht";
+    const prog = ((p.timed || p.sg_watch) && p.status==="offen")
+      ? `<div class="meta" style="color:var(--amber);font-family:var(--mono);margin-top:3px">
+           ${p.sg_watch ? "Standzeit an der Box" : "Absitzen"}: ${(p.progress_s||0).toFixed(1)} / ${p.target_s}s
+           ${p.stand_ok ? '<span style="color:var(--green)">&#10003; Stand erfüllt</span>' : ''}
+           <span style="display:inline-block;width:110px;height:6px;background:#1c2534;border-radius:3px;vertical-align:middle;margin-left:6px">
+             <span style="display:block;height:6px;border-radius:3px;background:var(--amber);width:${Math.min(100,(p.progress_s||0)/p.target_s*100)}%"></span>
+           </span></div>`
+      : "";
+    const reason = p.reason
+      ? `<div class="meta" style="color:var(--muted);margin-top:2px">Grund: ${esc(p.reason)}</div>`
+      : "";
+    const done = p.done_time!==null
+      ? `<span onclick="jump(${p.done_num},${p.done_time},${carArg(p.car)})"
+           title="Replay: Absitzung prüfen">${p.status==="erledigt"?"Erledigt":"Gelöscht"}:
+           Rd ${p.done_lap??"?"} · ${p.done_clock} · t=${fmtClock(p.done_time)} &#9654;</span>`
+      : "";
+    return `<div class="pen">
+      <div class="head"><b>#${esc(p.car)}</b> ${esc(p.name||"")}
+        <span>${esc(p.kind)}</span>
+        <span class="badge ${cls}">${badge}</span></div>
+      <div class="when">
+        <span onclick="jump(${p.given_num},${p.given_time},${carArg(p.car)})"
+          title="Replay: Vergabe prüfen">Vergeben: Rd ${p.given_lap??"?"} ·
+          ${p.given_clock} · t=${fmtClock(p.given_time)} &#9654;</span>
+        ${done}
+      </div>${reason}${prog}</div>`;
+  }).join("");
+}
+
+function renderDossier(){
+  const tabDrv = $("tab_drv");
+  if (!selected){
+    tabDrv.textContent = "Fahrer-Akte";
+    $("dsummary").innerHTML = "";
+    $("dlog").innerHTML =
+      '<div class="ev system">Fahrer im Grid anklicken, um seine Akte zu sehen.</div>';
+    return;
+  }
+  tabDrv.textContent = `Fahrer-Akte #${selected.number}`;
+  const drv = S.drivers.find(d=>d.number===selected.number) || {};
+  const evs = S.events.filter(e=>e.car===selected.number);
+  const penalties = evs.filter(e=>e.type==="command" &&
+    /!black|!dq|!eol|!remove/.test(e.text)).length;
+  const pits = evs.filter(e=>e.type==="pit" && /Box rein/.test(e.text)).length;
+  $("dsummary").innerHTML = `
+    <div><b>${esc(selected.number)}</b>${esc(selected.name)}</div>
+    <div class="${(drv.incidents||0)>=12?"hotv":""}"><b>${drv.incidents==null?"–":drv.incidents+"x"}</b>Incidents</div>
+    <div><b>${penalties}</b>Strafen</div>
+    <div><b>${pits}</b>Boxenstopps</div>
+    <div><b>${drv.lap??"–"}</b>Runde</div>`;
+  $("dlog").innerHTML = evs.length ? evs.map(e=>
+    `<div class="ev ${e.type}${e.level==="alert"?" alert":""}"
+        onclick="jump(${e.session_num},${e.session_time},${carArg(e.car)})"
+        title="Klick: Replay zu diesem Zeitpunkt">
+      <span class="lapchip">Rd ${e.lap??"–"}</span>
+      <span class="t">t=${fmtClock(e.session_time)}</span>
+      ${esc(e.text)}</div>`).join("")
+    : '<div class="ev system">Noch keine Ereignisse für diesen Fahrer.</div>';
+}
+
+function setTab(t){
+  TAB = t;
+  $("tab_log").classList.toggle("on", t==="log");
+  $("tab_drv").classList.toggle("on", t==="drv");
+  $("tab_pen").classList.toggle("on", t==="pen");
+  $("tab_lap").classList.toggle("on", t==="lap");
+  $("tab_msg").classList.toggle("on", t==="msg");
+  $("view_log").style.display = t==="log" ? "flex" : "none";
+  $("view_lap").style.display = t==="lap" ? "flex" : "none";
+  $("view_pen").style.display = t==="pen" ? "flex" : "none";
+  $("view_msg").style.display = t==="msg" ? "flex" : "none";
+  $("view_drv").style.display = t==="drv" ? "flex" : "none";
+}
+function esc(s){return String(s??"").replace(/[&<>"']/g,
+  m=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[m]));}
+function linkPhotos(s){
+  // /photos/xyz.png im Log anklickbar machen (oeffnet in neuem Tab)
+  return s.replace(/(\/photos\/[\w.\-]+\.png)/g,
+    '<a href="$1" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="color:var(--green)">$1</a>');
+}
+
+function toggleFilter(k, el){
+  FILTERS[k] = !FILTERS[k];
+  el.classList.toggle("on", FILTERS[k]);
+  render();
+}
+
+/* ---------- selection & commands ---------- */
+function selectDriver(number, name){
+  selected = {number, name};
+  $("selinfo").innerHTML = `Ausgewählt: <b>#${esc(number)}</b> ${esc(name)}`;
+  ["b_dt","b_sg","b_dq","b_rm","b_eol","b_wb","b_cl","b_msg","b_tp","b_zone","b_zonephoto"]
+    .forEach(id=>$(id).disabled=false);
+  setTab("drv");
+  render();
+}
+
+async function post(url, body){
+  try{
+    const r = await fetch(url,{method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify(body)});
+    return await r.json();
+  }catch(e){ return {ok:false,error:String(e)}; }
+}
+
+let cmdBusy = false;
+async function cmd(action, extra={}){
+  // Fokus vom Button nehmen, damit ein getipptes Enter nichts erneut ausloest
+  if (document.activeElement) document.activeElement.blur();
+  if (cmdBusy){ toast("Bitte warten – Befehl läuft noch", true); return; }
+  const needCar = !["yellow","clear_all","msg_all"].includes(action);
+  if (needCar && !selected){ toast("Kein Fahrer ausgewählt", true); return; }
+  cmdBusy = true;
+  try{
+    const res = await post("/api/command",
+      {action, car: selected?selected.number:"",
+       reason: $("pgrund") ? $("pgrund").value : "", ...extra});
+    if (res.ok){
+      toast("Gesendet: " + res.sent);
+      if ($("pgrund")) $("pgrund").selectedIndex = 0;
+    } else toast("Fehler: " + (res.error||"?"), true);
+  } finally {
+    setTimeout(()=>{ cmdBusy = false; }, 1500);
+  }
+}
+function stopgo(){ cmd("black_time", {time: $("sgtime").value || "10"}); }
+function confirmCmd(action, label){
+  if (!selected) return;
+  if (confirm(`${label} für #${selected.number} ${selected.name} – sicher?`))
+    cmd(action);
+}
+function sendMsg(){
+  const t = $("msg").value.trim(); if(!t) return;
+  cmd("msg_car", {text:t}); $("msg").value="";
+}
+function sendMsgAll(){
+  const t = $("msg").value.trim(); if(!t) return;
+  cmd("msg_all", {text:t}); $("msg").value="";
+}
+async function jump(snum, stime, car){
+  const res = await post("/api/replay",
+    {session_num:snum, session_time:stime, car:car||""});
+  res.ok ? toast(`Replay: Sprung 8s vor t=${fmtClock(stime)}` + (car?` · Kamera auf #${car}`:""))
+         : toast("Replay-Fehler: " + (res.error||"?"), true);
+}
+function carArg(c){ return "'" + String(c||"").replace(/[^0-9a-zA-Z]/g,"") + "'"; }
+async function toggleAdmin(){ await post("/api/admin_toggle",{}); }
+async function saveReport(){
+  toast("Erzeuge Race-Report …");
+  const res = await post("/api/report",{});
+  res.ok ? toast("Report gespeichert: logs/" + res.file)
+         : toast("Report-Fehler: " + (res.error||"?"), true);
+}
+async function quitTool(){
+  if (!confirm("SPR Racecontrol wirklich beenden?")) return;
+  const save = confirm("Vorher den Race-Report als PDF speichern?\n\nOK = speichern und beenden\nAbbrechen = ohne Report beenden");
+  const res = await post("/api/shutdown",{save});
+  document.body.innerHTML =
+    `<div style="display:flex;height:100vh;align-items:center;justify-content:center;flex-direction:column;gap:10px;color:var(--muted);font-size:15px">
+      <div style="color:var(--amber);font-size:20px;font-weight:700">SPR Racecontrol beendet</div>
+      ${res.file ? "Report gespeichert: logs/" + esc(res.file) : "Ohne Report beendet"}
+      <div>Dieses Browser-Fenster kann geschlossen werden.</div></div>`;
+}
+</script>
+</body>
+</html>
